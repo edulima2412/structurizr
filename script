@@ -1,0 +1,186 @@
+workspace "MyFood - Plataforma de pedidos"
+
+    !identifiers hierarchical
+
+    model {
+        // Pessoas
+        Cliente = person "Cliente" "Usuario que faz pedidos"
+        Restaurante = person "Restaurante" "Usuario do restaurante"
+        Entregador = person "Entregador" "Usuario que recebe pedidos"
+        
+        
+        // Sistemas Externos
+        Firebase = softwareSystem "Firebase Cloud Messaging" "Serviço de push notification" "ExternalService"
+        MercadoPago = softwareSystem "Mercado Pago" "Gateway de pagamento externo" "ExternalService"
+        
+        // Containers e Containers
+        MyFood = softwareSystem "MyFood" "Plataforma de pedido de comidas" {
+            SPA = container "Single-Pago Application" "Gerencia cardapios e pedidos para os restaurantes" "React" {
+                tags "WebApp"
+            }
+            MobileApp = container "Mobile App" "Permite que clientes façam pedidos cardapios e acompanhem status e entregador" "React Native" {
+                tags "Mobile"
+            }
+            Api = container "Api Application" "Expõe endpoints para pedidos e cardapios" "ASP.NET Core" {
+                tags "API"
+                MenuController = component "MenuController" "Fornece endpoints CRUD de cardapios" "ASP.NET Core" {
+                    tags "Controller"
+                }
+                OrdersController = component "OrdersController" "Fornece endpoints CRUD de pedidos" "ASP.NET Core" {
+                    tags "Controller"
+                }
+                MenuService = component "MenuService" "Serviço de dominio com as regras de negocios de cardapios" ".NET Core/C#" {
+                    tags "DomainService"
+                }
+                OrdersService = component "OrdersService" "Serviço de dominio com as regras de negocios de pedidos" ".NET Core/C#" {
+                    tags "DomainService"
+                }
+                MenuRepository = component "MenuRepository" "Repositorio para operações de acesso a dados de cardapios" ".NET Core/C#" {
+                    tags "Repository"
+                }
+                OrdersRepository = component "OrdersRepository" "Repositorio para operações de acesso a dados de pedidos" ".NET Core/C#" {
+                    tags "Repository"
+                }
+            }
+            WorkerOrder = container "Order Service" "Orquestra o processamento dos pedidos" ".NET Worker Service" {
+                tags "Worker"
+            }
+            ApiWorkerPayment = container "API Payment Service" "Valida, processa e confirma pagamentos" "ASP.NET Core/.NET Worker Service" {
+                tags "API" "Worker"
+            }
+            WorkerNotification = container "Notification Service" "Envia notificações push" ".NET Worker Service" {
+                tags "Worker"
+            }
+            Database = container "Banco de Dados Relacional" "Armazena cardapios, pedidos, pagamentos e usuarios" "PostgreSQL" {
+                tags "Database"
+            }
+            Cache = container "Banco de Dados de Cache" "Mantem dados de cardapios e pedidos ativos" "Redis" {
+                tags "Database"
+            }
+        }
+        
+        // Relacionamentos
+        Cliente -> MyFood.MobileApp "Faz pedidos e acompanha status" "" "sync"
+        Restaurante -> MyFood.SPA "Gerencia cardapios e pedidos" "HTTPS" "sync"
+        Entregador -> MyFood.MobileApp "Visualiza/atualiza pedidos de suas entregas" "" "sync"
+        
+        MyFood.MobileApp -> MyFood.Api "Consulta restaurantes, envia pedidos e gerencia entregas" "HTTPS/JSON" "sync"
+        MyFood.SPA -> MyFood.Api "Gerencia cardapios e pedidos" "HTTPS/JSON" "sync"
+        
+        MyFood.MobileApp -> MyFood.Api.MenuController "Visualiza cardapios" "HTTPS/JSON" "sync"
+        MyFood.MobileApp -> MyFood.Api.OrdersController "Realiza/Visualiza/Altera pedidos" "HTTPS/JSON" "sync"
+        MyFood.SPA -> MyFood.Api.MenuController "Gerencia cardapios" "HTTPS/JSON" "sync"
+        MyFood.SPA -> MyFood.Api.OrdersController "Gerencia pedidos" "HTTPS/JSON" "sync"
+        
+        MyFood.Api -> MyFood.Database "Consulta/Altera cardapios e pedidos" "TCP" "sync"
+        MyFood.Api -> MyFood.Cache "Consulta cardapios e pedidos ativos" "TCP" "sync"
+        MyFood.Api -> MyFood.WorkerOrder "Envia atualização de pedidos entregue" "AMQP/RabbitMQ/Fila: PedidoEntregue" "async"
+        MyFood.Api -> MyFood.WorkerOrder "Envia pedido para processamento" "AMQP/RabbitMQ/Fila: PedidoRealizado" "async"
+        
+        MyFood.Api.MenuController -> MyFood.Api.MenuService "Executa operações de negocio em cardapios" "" "sync"
+        MyFood.Api.OrdersController -> MyFood.Api.OrdersService "Executa operações de negocio em pedidos" "" "sync"
+        
+        MyFood.Api.MenuService -> MyFood.Api.MenuRepository "Consulta/Altera cardapios" "" "sync"
+        MyFood.Api.OrdersService -> MyFood.Api.OrdersRepository "Consulta/Altera pedidos" "" "sync"
+        
+        MyFood.Api.OrdersService -> MyFood.WorkerOrder "Envia atualização de pedido entregue" "AMQP/RabbitMQ/Fila: PedidoEntregue" "async"
+        MyFood.Api.OrdersService -> MyFood.WorkerOrder "Envia pedido para processamento" "AMQP/RabbitMQ/Fila: PedidoRealizado" "async"
+        
+        MyFood.Api.MenuRepository -> MyFood.Database "Consulta/Altera cardapios" "TCP" "sync"
+        MyFood.Api.OrdersRepository -> MyFood.Database "Consulta/Altera pedidos" "TCP" "sync"
+        MyFood.Api.MenuRepository -> MyFood.Cache "Consulta cardapios ativos" "TCP" "sync"
+        MyFood.Api.OrdersRepository -> MyFood.Cache "Consulta pedidos ativos" "TCP" "sync"
+        
+        MyFood.WorkerOrder -> MyFood.Database "Consulta pedidos e atualiza status dos pedidos" "TCP" "sync"
+        MyFood.WorkerOrder -> MyFood.Cache "Atualiza cache de pedidos ativos" "TCP" "sync"
+        MyFood.WorkerOrder -> MyFood.ApiWorkerPayment "Envia pedido para pagamento" "AMQP/RabbitMQ/Fila: PedidoCriado" "async"
+        MyFood.WorkerOrder -> MyFood.WorkerNotification "Envia atualizações de status do pedido" "AMQP/RabbitMQ/Fila: PedidoStatus" "async"
+        
+        MyFood.ApiWorkerPayment -> MercadoPago "Envia informações para pagamento" "HTTPS/JSON" "sync"
+        MyFood.ApiWorkerPayment -> MyFood.WorkerOrder "Envia confirmação de pagamento do pedido" "AMQP/RabbitMQ/Fila: PedidoPago" "async"
+        
+        MercadoPago -> MyFood.ApiWorkerPayment "Retorna status de pagamento" "HTTPS/JSON" "sync"
+        
+        MyFood.WorkerNotification -> Firebase "Envia solicitação para push notification" "HTTPS/JSON" "sync"
+        
+        Firebase -> Cliente "Envia push notification" "" "sync"
+        Firebase -> Entregador "Envia push notification" "" "sync"
+    }
+
+    views {
+        systemContext MyFood {
+            description "Visao geral da plataforma MyFood"
+            include *
+            autolayout tb 500 500
+        }
+        container MyFood {
+            description "Diagrama de container do MyFood"
+            include *
+            autolayout tb 500 500
+        }
+        component MyFood.Api {
+            description "Componentes principais da API MyFood"
+            include *
+            autolayout tb 500 500
+        }
+        
+        styles {
+            element "Element" {
+                color white
+            }
+            element "Person" {
+                background #083F75
+                stroke #06315C
+                shape person
+            }
+            element "Software System" {
+                background #1061B0
+            }
+            element "Container" {
+                background #23A2D9
+                stroke #0E7DAD
+            }
+            element "Component" {
+                background #85BBF0
+                stroke #0E7DAD
+                color black
+            }
+            element "ExternalService" {
+                background gray
+            }
+            element "WebApp" {
+                shape WebBrowser
+            }
+            element "Mobile" {
+                shape MobileDeviceLandscape
+            }
+            element "Database" {
+                shape cylinder
+                background #98EB98
+                stroke #506E3E
+                color black
+            }
+            element "DomainService" {
+                background #D5E8D4
+                stroke #82B366
+            }
+            element "Repository" {
+                background #E1D5E7
+                stroke #9673A6
+            }
+            
+            relationship "sync" {
+                dashed false
+                //routing curved
+                position 30
+            }
+            
+            relationship "async" {
+                dashed true
+                //routing curved
+                position 30
+            }
+        }
+    }
+
+}
